@@ -1,3 +1,5 @@
+from pathlib import Path
+
 import pandas as pd
 import seaborn as sns
 import matplotlib.pyplot as plt
@@ -6,10 +8,13 @@ from scipy.sparse import hstack
 import joblib
 import numpy as np
 
+
+ROOT = Path(__file__).resolve().parents[1]
+
 # Reload dataset and model
-df = pd.read_csv("MindSync-StressPredictor/data/dataset.csv")
-model = joblib.load("MindSync-StressPredictor/pickle/rf_model.p")
-vectorizer = joblib.load("MindSync-StressPredictor/pickle/vectorizer_summary.p")
+df = pd.read_csv(ROOT / "data/dataset.csv")
+model = joblib.load(ROOT / "pickle/rf_model.p")
+vectorizer = joblib.load(ROOT / "pickle/vectorizer_summary.p")
 
 # Prepare features
 df_cleaned = df.dropna(subset=["stress_level"])
@@ -27,6 +32,7 @@ plt.title("Confusion Matrix")
 plt.xlabel("Predicted")
 plt.ylabel("Actual")
 plt.tight_layout()
-plt.savefig("MindSync-StressPredictor/output/confusion_matrix.png", bbox_inches="tight")
+(ROOT / "output").mkdir(exist_ok=True)
+plt.savefig(ROOT / "output/confusion_matrix.png", bbox_inches="tight")
 plt.close()
 

@@ -1,3 +1,5 @@
+from pathlib import Path
+
 import pandas as pd
 import numpy as np
 from sklearn.ensemble import RandomForestClassifier
@@ -8,8 +10,11 @@ from sklearn.preprocessing import StandardScaler
 from scipy.sparse import hstack
 import joblib
 
+
+ROOT = Path(__file__).resolve().parents[1]
+
 # === 1. Load Data ===
-df = pd.read_csv("MindSync-StressPredictor/data/dataset.csv")
+df = pd.read_csv(ROOT / "data/dataset.csv")
 df_cleaned = df.dropna(subset=["stress_level"])
 
 # === 2. Prepare Features ===
@@ -32,8 +37,9 @@ clf = RandomForestClassifier(n_estimators=100, random_state=42)
 clf.fit(X_train, y_train)
 
 # === 5. Save Model and Tools ===
-joblib.dump(clf, "MindSync-StressPredictor/pickle/rf_model.p")
-joblib.dump(vectorizer, "MindSync-StressPredictor/pickle/vectorizer_summary.p")
-joblib.dump(scaler, "MindSync-StressPredictor/pickle/scaler.p")
+(ROOT / "pickle").mkdir(exist_ok=True)
+joblib.dump(clf, ROOT / "pickle/rf_model.p")
+joblib.dump(vectorizer, ROOT / "pickle/vectorizer_summary.p")
+joblib.dump(scaler, ROOT / "pickle/scaler.p")
 print("Model trained successfully and saved.")
 

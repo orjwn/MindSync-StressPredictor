@@ -1,10 +1,15 @@
+from pathlib import Path
+
 import joblib
 import numpy as np
 import pandas as pd
 
+
+ROOT = Path(__file__).resolve().parents[1]
+
 # === Load the trained model and vectorizer ===
-model = joblib.load("MindSync-StressPredictor/pickle/rf_model.p")
-vectorizer = joblib.load("MindSync-StressPredictor/pickle/vectorizer_summary.p")
+model = joblib.load(ROOT / "pickle/rf_model.p")
+vectorizer = joblib.load(ROOT / "pickle/vectorizer_summary.p")
 
 # === Define your numeric feature names manually ===
 numeric_feature_names = ["location", "duration", "morning"]
@@ -29,6 +34,6 @@ print("Top 20 Important Features:")
 print(feature_df.head(20))
 
 # === Save full list to CSV ===
-feature_df.to_csv("MindSync-StressPredictor/data/model_feature_importances.csv", index=False)
-print("✅ Feature importances saved to MindSync-StressPredictor/data/model_feature_importances.csv")
+feature_df.to_csv(ROOT / "data/model_feature_importances.csv", index=False)
+print("✅ Feature importances saved to data/model_feature_importances.csv")
 
