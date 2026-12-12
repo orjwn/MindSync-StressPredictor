@@ -1,9 +1,14 @@
+from pathlib import Path
+
 import pandas as pd
 from sklearn.metrics import classification_report, confusion_matrix, accuracy_score
 
+
+ROOT = Path(__file__).resolve().parents[1]
+
 # === Load Actual and Predicted Data ===
-actual_df = pd.read_csv("MindSync-StressPredictor/data/dataset.csv")
-predicted_df = pd.read_csv("MindSync-StressPredictor/output/predicted_output.csv")
+actual_df = pd.read_csv(ROOT / "data/dataset.csv")
+predicted_df = pd.read_csv(ROOT / "output/predicted_output.csv")
 
 # === Ensure Common Event IDs ===
 common_ids = set(actual_df["event_id"]).intersection(set(predicted_df["event_id"]))

@@ -1,171 +1,153 @@
-import os
+import argparse
+from contextlib import redirect_stdout
+from datetime import date, datetime, time, timedelta
 import json
+from pathlib import Path
 import pickle
-import datetime
-import pandas as pd
+import sys
+from zoneinfo import ZoneInfo
+
 from google.auth.transport.requests import Request
 from google_auth_oauthlib.flow import InstalledAppFlow
 from googleapiclient.discovery import build
-from sklearn.feature_extraction.text import CountVectorizer
-from scipy.sparse import hstack
 import joblib
+import pandas as pd
+from scipy.sparse import hstack
 
-# === Paths & setup ===
-SCOPES = ['https://www.googleapis.com/auth/calendar.readonly']
-CREDENTIALS_PATH = 'MindSync-StressPredictor/googleAPI/credentials.json'
-TOKEN_PATH = 'MindSync-StressPredictor/googleAPI/token.pickle'
-OUTPUT_CSV = 'MindSync-StressPredictor/output/calendar_events_today.csv'
 
-MODEL_PATH = 'MindSync-StressPredictor/pickle/rf_model.p'
-VECTORIZER_PATH = 'MindSync-StressPredictor/pickle/vectorizer_summary.p'
-SCALER_PATH = 'MindSync-StressPredictor/pickle/scaler.p'
+ROOT = Path(__file__).resolve().parents[1]
+SCOPES = ["https://www.googleapis.com/auth/calendar.readonly"]
+CREDENTIALS_PATH = ROOT / "googleAPI" / "credentials.json"
+TOKEN_PATH = ROOT / "googleAPI" / "token.pickle"
+OUTPUT_CSV = ROOT / "output" / "calendar_events_today.csv"
+MODEL_DIR = ROOT / "pickle"
+FALLBACK_JSON_PATH = ROOT / "data" / "fallback_events.json"
+EVENT_COLUMNS = ["summary", "location", "start_date_time", "end_date_time", "duration", "morning"]
 
-FALLBACK_JSON_PATH = 'MindSync-StressPredictor/data/fallback_events.json'  
 
-# === Helpers ===
-def process_events(raw_events):
-    """Turn raw Google events into a clean DataFrame."""
-    processed = []
+def local_midnight(day, timezone):
+    midnight = datetime.combine(day, time.min)
+    if timezone is None:
+        return midnight.astimezone()
+    return midnight.replace(tzinfo=timezone)
+
+
+def event_time(value, timezone):
+    if "dateTime" not in value:
+        return date.fromisoformat(value["date"])
+    timestamp = datetime.fromisoformat(value["dateTime"])
+    if timestamp.tzinfo is None and value.get("timeZone"):
+        timestamp = timestamp.replace(tzinfo=ZoneInfo(value["timeZone"]))
+    return timestamp.astimezone(timezone)
+
+
+def process_events(raw_events, timezone):
+    rows = []
     for event in raw_events:
-        summary = event.get('summary', '')
-        location = event.get('location', 'online') or 'online'
-        start = event['start'].get('dateTime', event['start'].get('date'))
-        end = event['end'].get('dateTime', event['end'].get('date'))
-
         try:
-            start_dt = pd.to_datetime(start)
-            end_dt = pd.to_datetime(end)
-            duration = (end_dt - start_dt).total_seconds() / 60.0
-            morning = 1 if start_dt.hour < 12 else 0
-        except Exception:
+            start = event_time(event["start"], timezone)
+            end = event_time(event["end"], timezone)
+            duration = (pd.Timestamp(end) - pd.Timestamp(start)).total_seconds() / 60
+        except (KeyError, ValueError, TypeError, OverflowError):
             continue
 
-        processed.append({
-            'summary': summary,
-            'location': 0 if 'online' in str(location).lower() else 1,
-            'start_date_time': start_dt,
-            'end_date_time': end_dt,
-            'duration': duration,
-            'morning': morning
+        location = event.get("location") or "online"
+        rows.append({
+            "summary": event.get("summary", ""),
+            "location": int("online" not in str(location).lower()),
+            "start_date_time": start,
+            "end_date_time": end,
+            "duration": duration,
+            "morning": int(not isinstance(start, datetime) or start.hour < 12),
         })
+    return pd.DataFrame(rows, columns=EVENT_COLUMNS)
 
-    return pd.DataFrame(processed)
 
 def load_fallback_df():
-    """Load fallback JSON and return a DataFrame in the same schema as process_events()."""
-    if not os.path.exists(FALLBACK_JSON_PATH):
-        raise FileNotFoundError(f"Fallback file not found: {FALLBACK_JSON_PATH}")
+    with FALLBACK_JSON_PATH.open(encoding="utf-8") as source:
+        return pd.DataFrame(json.load(source), columns=EVENT_COLUMNS)
 
-    with open(FALLBACK_JSON_PATH, 'r') as f:
-        data = json.load(f)
 
-    # Ensure consistent types
-    rows = []
-    for ev in data:
-        rows.append({
-            'summary': ev.get('summary', ''),
-            'location': int(ev.get('location', 0)),
-            'start_date_time': pd.to_datetime(ev.get('start_date_time')),
-            'end_date_time': pd.to_datetime(ev.get('end_date_time')),
-            'duration': float(ev.get('duration', 0)),
-            'morning': int(ev.get('morning', 0)),
-        })
-    return pd.DataFrame(rows)
-
-# === Try API first ===
-df = pd.DataFrame()
-used_fallback = False
-
-try:
-    # Authenticate
+def calendar_service():
     creds = None
-    if os.path.exists(TOKEN_PATH):
-        with open(TOKEN_PATH, 'rb') as token:
+    if TOKEN_PATH.exists():
+        with TOKEN_PATH.open("rb") as token:
             creds = pickle.load(token)
     if not creds or not creds.valid:
         if creds and creds.expired and creds.refresh_token:
             creds.refresh(Request())
         else:
-            flow = InstalledAppFlow.from_client_secrets_file(CREDENTIALS_PATH, SCOPES)
-            creds = flow.run_local_server(port=0)
-        with open(TOKEN_PATH, 'wb') as token:
+            flow = InstalledAppFlow.from_client_secrets_file(str(CREDENTIALS_PATH), SCOPES)
+            creds = flow.run_local_server(port=0, timeout_seconds=120)
+        with TOKEN_PATH.open("wb") as token:
             pickle.dump(creds, token)
+    return build("calendar", "v3", credentials=creds)
 
-    # Connect & fetch today's events
-    service = build('calendar', 'v3', credentials=creds)
-    now = datetime.datetime.utcnow()
-    start_of_day = now.replace(hour=0, minute=0, second=0, microsecond=0).isoformat() + 'Z'
-    end_of_day = now.replace(hour=23, minute=59, second=59, microsecond=0).isoformat() + 'Z'
 
-    events_result = service.events().list(
-        calendarId='primary',
-        timeMin=start_of_day,
-        timeMax=end_of_day,
+def fetch_calendar(timezone):
+    today = datetime.now(timezone).date()
+    resource = calendar_service().events()
+    request = resource.list(
+        calendarId="primary",
+        timeMin=local_midnight(today, timezone).isoformat(),
+        timeMax=local_midnight(today + timedelta(days=1), timezone).isoformat(),
         maxResults=100,
         singleEvents=True,
-        orderBy='startTime'
-    ).execute()
+        orderBy="startTime",
+    )
+    events = []
+    while request is not None:
+        response = request.execute()
+        events.extend(response.get("items", []))
+        request = resource.list_next(request, response)
+    return process_events(events, timezone)
 
-    events = events_result.get('items', [])
-    df = process_events(events)
 
-    # If API returned nothing, switch to fallback
-    if df.empty:
-        df = load_fallback_df()
-        used_fallback = True
+def predict_events(events):
+    if events.empty:
+        return events.assign(predicted_stress_level=pd.Series(dtype=int))
 
-except Exception as e:
-    print(f"⚠️ API error: {e}\n➡️ Using fallback JSON instead.")
-    df = load_fallback_df()
-    used_fallback = True
+    model = joblib.load(MODEL_DIR / "rf_model.p")
+    vectorizer = joblib.load(MODEL_DIR / "vectorizer_summary.p")
+    scaler = joblib.load(MODEL_DIR / "scaler.p")
+    summary_features = vectorizer.transform(events["summary"].fillna(""))
+    numeric_features = scaler.transform(events[["location", "duration", "morning"]])
+    return events.assign(predicted_stress_level=model.predict(hstack([summary_features, numeric_features])))
 
-# If still empty after fallback, write empty CSV and exit
-if df.empty:
-    print("⚠️ No events available (API and fallback empty).")
-    os.makedirs(os.path.dirname(OUTPUT_CSV), exist_ok=True)
-    df_out = pd.DataFrame(columns=[
-        "summary", "location", "start_date_time", "end_date_time",
-        "duration", "morning", "predicted_stress_level"
-    ])
-    df_out.to_csv(OUTPUT_CSV, index=False)
-    raise SystemExit()
 
-# === Load Model, Vectorizer, Scaler ===
-model = joblib.load(MODEL_PATH)
-vectorizer = joblib.load(VECTORIZER_PATH)
-scaler = joblib.load(SCALER_PATH)
+def main():
+    parser = argparse.ArgumentParser(description="Predict stress scores for calendar events.")
+    parser.add_argument("--mode", choices=["auto", "live", "demo"], default="auto")
+    parser.add_argument("--timezone", help="IANA timezone for today's live calendar window")
+    parser.add_argument("--stdout", action="store_true", help="Write CSV to stdout")
+    args = parser.parse_args()
+    timezone = ZoneInfo(args.timezone) if args.timezone else None
 
-# === Predict ===
-summary_features = vectorizer.transform(df["summary"].fillna(""))
-numeric_features = df[["location", "duration", "morning"]]
-numeric_scaled = scaler.transform(numeric_features)
+    # Google sign-in can print instructions. Keep stdout reserved for CSV.
+    with redirect_stdout(sys.stderr):
+        source = "Fallback JSON"
+        if args.mode == "demo":
+            events = load_fallback_df()
+        else:
+            try:
+                events = fetch_calendar(timezone)
+                source = "Google Calendar API"
+            except Exception as error:
+                if args.mode == "live":
+                    parser.exit(1, f"Google Calendar refresh failed: {error}\n")
+                print(f"Google Calendar unavailable: {error}. Using sample events.")
+                events = load_fallback_df()
+        predictions = predict_events(events)
 
-X_combined = hstack([summary_features, numeric_scaled])
-df["predicted_stress_level"] = model.predict(X_combined)
-
-# === Score & Suggest ===
-def classify_score(score):
-    if score <= 1:
-        return "Calm", " You’re having a light day. Stay focused and enjoy it!"
-    elif score <= 4:
-        return "Mild", "🙂 A manageable schedule. Remember to take short breaks."
-    elif score <= 7:
-        return "Moderate", "🧘‍♀️ Your day is a bit packed. Try a breathing exercise or stretch."
-    elif score <= 10:
-        return "High", "🚶‍♂️ It's a demanding day. Take a proper break or short walk if possible."
+    if args.stdout:
+        predictions.to_csv(sys.stdout, index=False)
     else:
-        return "Very High", "⚠️ Your schedule looks intense. Consider rescheduling or adding recovery time."
+        OUTPUT_CSV.parent.mkdir(parents=True, exist_ok=True)
+        predictions.to_csv(OUTPUT_CSV, index=False)
+        print(f"Source: {source}")
+        print(f"Events processed: {len(predictions)}")
+        print(f"Total Stress Score: {predictions['predicted_stress_level'].sum()}")
 
-total_score = int(df["predicted_stress_level"].sum())
-stress_level, suggestion = classify_score(total_score)
 
-# === Output ===
-os.makedirs(os.path.dirname(OUTPUT_CSV), exist_ok=True)
-df.to_csv(OUTPUT_CSV, index=False)
-
-source = "Fallback JSON" if used_fallback else "Google Calendar API"
-print(f" Source: {source}")
-print(f" Events processed: {len(df)}")
-print(f"🧠 Total Stress Score: {total_score}")
-print(f"📈 Stress Level: {stress_level}")
-print(f"💡 Suggestion: {suggestion}")
+if __name__ == "__main__":
+    main()

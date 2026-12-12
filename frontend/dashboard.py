@@ -1,70 +1,157 @@
+from datetime import datetime
+from io import StringIO
+from pathlib import Path
+import subprocess
+import sys
 
-import streamlit as st
 import pandas as pd
-import os
+import streamlit as st
 
-# === Local copy of classify_score ===
+
+BACKEND_SCRIPT = Path(__file__).resolve().parents[1] / "googleAPI" / "fetch_predict.py"
+GOOGLE_CREDENTIALS = BACKEND_SCRIPT.with_name("credentials.json")
+GOOGLE_TOKEN = BACKEND_SCRIPT.with_name("token.pickle")
+GOOGLE_SETUP_GUIDE = "https://developers.google.com/workspace/calendar/api/quickstart/python"
+STYLESHEET = Path(__file__).with_name("dashboard.css")
+
+
 def classify_score(score):
     if score <= 1:
-        return "Calm", "✅ You’re having a light day. Stay focused and enjoy it!"
-    elif score <= 4:
-        return "Mild", "🙂 A manageable schedule. Remember to take short breaks."
-    elif score <= 7:
-        return "Moderate", "🧘‍♀️ Your day is a bit packed. Try a breathing exercise or stretch."
-    elif score <= 10:
-        return "High", "🚶‍♂️ It's a demanding day. Take a proper break or short walk if possible."
-    else:
-        return "Very High", "⚠️ Your schedule looks intense. Consider rescheduling or adding recovery time."
+        return "Calm", "Your schedule looks light. Leave some room for focused work or a break."
+    if score <= 4:
+        return "Mild", "Leave a little space between events for breaks."
+    if score <= 7:
+        return "Moderate", "Look for a gap to step away or stretch."
+    if score <= 10:
+        return "High", "Look for a longer break between your most demanding events."
+    return "Very high", "Consider moving a flexible event to make room for a longer break."
 
-# === File paths ===
-BACKEND_SCRIPT = "MindSync-StressPredictor/googleAPI/fetch_predict.py"
-DATA_PATH = "MindSync-StressPredictor/output/calendar_events_today.csv"
 
-st.set_page_config(page_title="MindSync Dashboard", layout="centered")
-st.title("🧠 MindSync Stress Dashboard")
+def load_predictions(mode, timezone_name=None):
+    command = [sys.executable, "-X", "utf8", str(BACKEND_SCRIPT), "--mode", mode, "--stdout"]
+    if timezone_name:
+        command.extend(["--timezone", timezone_name])
+    result = subprocess.run(command, capture_output=True, encoding="utf-8", check=True)
+    return pd.read_csv(StringIO(result.stdout), dtype={"summary": "string"})
 
-# === Button to refresh calendar + prediction ===
-if st.button("🔁 Refresh Calendar "):
-    result = os.system(f"python {BACKEND_SCRIPT}")
-    if result == 0:
-        st.success(" Calendar and predictions updated.")
-    else:
-        st.error(" Failed to run backend script. Check paths and environment.")
 
-# === Load and display predictions ===
-if not os.path.exists(DATA_PATH):
-    st.warning("No data file found. Please run the backend at least once.")
-else:
-    df = pd.read_csv(DATA_PATH)
+@st.cache_data
+def load_demo_predictions():
+    return load_predictions("demo")
 
-    st.subheader("📅 Today's Calendar Events") 
-      # Prepare display DataFrame
-    df_display = df.rename(columns={
-        "summary": "event",
-        "start_date_time": "starts at",
-        "end_date_time": "ends",
-        "predicted_stress_level": "stress level"
-    }).drop(columns=["location", "morning"])
 
-    # Reorder and show
-    st.dataframe(df_display[["event", "starts at", "ends", "duration", "stress level"]])
+def format_event_time(value, include_date):
+    if pd.isna(value):
+        return "—"
+    timestamp = datetime.fromisoformat(value)
+    if len(value) == 10:
+        return timestamp.strftime("%d %b") + " · All day"
+    clock = timestamp.strftime("%I:%M %p").lstrip("0")
+    if include_date:
+        return timestamp.strftime("%d %b") + " · " + clock
+    return clock
 
-    
-    
-    total_score = df["predicted_stress_level"].sum()
+
+def show_schedule(events, demo):
+    st.subheader("Sample events" if demo else "Today’s events")
+    if events.empty:
+        st.info("No events are scheduled for this calendar.")
+        return
+
+    display = events.sort_values("start_date_time", kind="stable").assign(
+        summary=lambda rows: rows["summary"].fillna("").str.strip().replace("", "Untitled event"),
+        start_date_time=lambda rows: rows["start_date_time"].map(
+            lambda value: format_event_time(value, demo)
+        ),
+        end_date_time=lambda rows: rows["end_date_time"].map(
+            lambda value: format_event_time(value, demo)
+        ),
+    )
+    st.dataframe(
+        display[["summary", "predicted_stress_level", "start_date_time", "end_date_time", "duration"]],
+        hide_index=True,
+        use_container_width=True,
+        column_config={
+            "summary": st.column_config.TextColumn("Event", width=200),
+            "start_date_time": st.column_config.TextColumn("Starts", width=112),
+            "end_date_time": st.column_config.TextColumn("Ends", width=112),
+            "duration": st.column_config.NumberColumn("Minutes", format="%.0f", width=78),
+            "predicted_stress_level": st.column_config.ProgressColumn(
+                "Estimated impact", min_value=0, max_value=5, format="%d / 5", width=128
+            ),
+        },
+    )
+
+
+def show_overview(events):
+    st.subheader("Schedule overview")
+    total_score = int(events["predicted_stress_level"].sum())
     level, suggestion = classify_score(total_score)
+    minutes = round(events["duration"].sum())
+    hours, remainder = divmod(minutes, 60)
+    duration = f"{hours}h {remainder:02d}m" if hours else f"{remainder} min"
 
-    # === Compute total stress and display ===
-if df.empty:
-    st.subheader("📈 Stress Evaluation")
-    st.success("🎉 No events today!")
-    st.info(" Enjoy your day. No stress detected.")
+    load_card, event_card, time_card = st.columns(3)
+    load_card.metric(
+        "Estimated load", f"{total_score} · {level}", border=True,
+        help="Sum of the estimated impact scores for individual events.",
+    )
+    event_card.metric("Calendar events", len(events), border=True)
+    time_card.metric(
+        "Scheduled time", duration, border=True,
+        help="Sum of event durations. Overlapping events are counted separately.",
+    )
+    if not events.empty:
+        st.info(suggestion)
+
+
+st.set_page_config(page_title="MindSync Dashboard", page_icon="🧠", layout="wide")
+st.html(STYLESHEET)
+st.html("""
+<header class="mindsync-hero">
+    <div class="mindsync-hero__content">
+        <h1>MindSync</h1>
+        <p>See where your schedule is busiest and which events contribute most.</p>
+    </div>
+</header>
+""")
+
+source, action = st.columns([3, 2], vertical_alignment="bottom")
+mode = source.radio("Calendar source", ["Demo mode", "Google Calendar"], horizontal=True)
+
+demo = mode == "Demo mode"
+if demo:
+    st.caption("You’re viewing sample calendar events.")
+    try:
+        df = load_demo_predictions()
+    except subprocess.CalledProcessError:
+        st.error("Could not load the demo. Check that the sample events and trained model are available.")
+        st.stop()
 else:
-    total_score = df["predicted_stress_level"].sum()
-    level, suggestion = classify_score(total_score)
+    timezone = st.context.timezone
+    st.caption(f"Today’s events · {timezone or 'Local timezone'}")
+    if not (GOOGLE_CREDENTIALS.is_file() or GOOGLE_TOKEN.is_file()):
+        with st.container(border=True):
+            st.subheader("Set up Google Calendar")
+            st.markdown("Save your Google OAuth Desktop app JSON as `googleAPI/credentials.json`.")
+            st.link_button("Open setup guide", GOOGLE_SETUP_GUIDE)
+        st.stop()
 
-    st.subheader("📈 Stress Evaluation")
-    st.metric("Total Stress Score", total_score)
-    st.success(f"Level: {level}")
-    st.info(f"Suggestion: {suggestion}")
+    if action.button("Refresh Calendar", type="primary", icon=":material/sync:"):
+        st.session_state.pop("live_predictions", None)
+        try:
+            with st.spinner("Fetching Google Calendar events. Complete Google sign-in if prompted."):
+                st.session_state.live_predictions = load_predictions("live", timezone)
+        except subprocess.CalledProcessError:
+            st.error("Could not refresh Google Calendar. Check your credentials and connection, then try again.")
+            st.stop()
 
+    if "live_predictions" not in st.session_state:
+        with st.container(border=True):
+            st.subheader("Load your calendar")
+            st.write("Select **Refresh Calendar** to fetch today’s events. Google may ask you to sign in.")
+        st.stop()
+    df = st.session_state.live_predictions
+
+show_overview(df)
+show_schedule(df, demo)

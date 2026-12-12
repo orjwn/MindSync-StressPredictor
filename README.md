@@ -3,7 +3,23 @@
 MindSync is a smart stress prediction system that uses machine learning to predict a user’s stress level based on calendar events.  
 It supports:  
 - **Live prediction** using Google Calendar API  
-- **Fallback mode** using a static JSON file (`fallback_events.json`) when the API is unavailable.
+- **Demo mode** using bundled sample events (`data/fallback_events.json`).
+
+![MindSync dashboard in demo mode with sample calendar events](docs/dashboard-demo.png)
+
+## Run the dashboard
+
+Open a terminal in the folder containing `requirements.txt`. On Windows PowerShell with Python 3.13:
+
+```powershell
+py -3.13 -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
+.\.venv\Scripts\python.exe -m streamlit run frontend/dashboard.py
+```
+
+Open [localhost:8501](http://localhost:8501). MindSync starts in **Demo mode** and predicts scores for the bundled sample events. If your copy does not include the trained model files, run `.\.venv\Scripts\python.exe analysis/train_model.py` before launching.
+
+For live events, save your Google OAuth credentials to `googleAPI/credentials.json`, select **Google Calendar**, and click **Refresh Calendar**. The dashboard uses your browser’s timezone, with the machine’s local timezone as a fallback.
 
 ---
 
@@ -100,14 +116,15 @@ python visualization/class_metrics_bar.py
 
 Then run:
 ```bash
-python googleAPI/fetch_predict.py
+python googleAPI/fetch_predict.py --mode live
 ```
 
 This will:
 - Connect to today's Google Calendar events
 - Predict stress levels using the trained model
 - Save results to `output/calendar_events_today.csv`
-- If the API fails or returns no events, automatically load data/fallback_events.json
+- Save a header-only CSV when the calendar has no events
+- Use `--mode demo` for the bundled sample events, or omit `--mode` to use sample events if the API request fails
 
 
 ---
