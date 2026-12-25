@@ -1,9 +1,10 @@
-# 🧠 MindSync - Stress Prediction System
+![MindSync — Machine learning](docs/oa-cover.svg)
 
-MindSync is a smart stress prediction system that uses machine learning to predict a user’s stress level based on calendar events.  
-It supports:  
-- **Live prediction** using Google Calendar API  
-- **Demo mode** using bundled sample events (`data/fallback_events.json`).
+# MindSync
+
+![Python · scikit-learn · Streamlit](docs/oa-stack.svg)
+
+Explore how a calendar event’s description, duration, location and time of day influence a Random Forest classifier’s predicted stress category. These estimates are for demonstration only and cannot measure a person’s health.
 
 ![MindSync dashboard in demo mode with sample calendar events](docs/dashboard-demo.png)
 
@@ -23,149 +24,29 @@ For live events, save your Google OAuth credentials to `googleAPI/credentials.js
 
 ---
 
-## 📂 Project Structure
 
-```
-MindSync-StressPredictor/
-├── analysis/
-│   ├── train_model.py
-│   ├── predict_model.py
-│   ├── evaluate_predictions.py
-│   └── check.py
-├── data/
-│   ├── dataset.csv
-│   └── fallback_events.json   
-├── googleAPI/
-│   ├── credentials.json
-│   ├── token.pickle
-│   └── fetch_predict.py       
-├── pickle/
-│   ├── rf_model.p
-│   ├── vectorizer_summary.p
-│   └── scaler.p
-├── output/
-│   ├── predicted_output.csv
-│   ├── calendar_events_today.csv
-│   ├── *.png (visuals)
-├── frontend/
-│   └── dashboard.py
+## How predictions work
 
-```
+![Calendar events → Feature preparation → Random Forest → Streamlit](docs/oa-flow.svg)
 
----
+Keep OAuth credentials, tokens and event exports private. The repository already tracks output CSVs, so an ignore rule alone cannot prevent local changes from entering a commit. Use demo mode for public presentations. Load only trusted model files.
 
-## ⚙️ Installation
+## Reproduce the offline analysis
 
-1. **Create a virtual environment:**
-   ```bash
-   python -m venv .venv
-   ```
+With the virtual environment active, run the scripts in order from the repository root. Training replaces local model files and prediction writes to `output/predicted_output.csv`. Use a disposable checkout to preserve existing outputs.
 
-2. **Activate the environment:**
-   - Windows:
-     ```bash
-     .venv\Scripts\activate
-     ```
-   - macOS/Linux:
-     ```bash
-     source .venv/bin/activate
-     ```
-
-3. **Install required packages:**
-   ```bash
-   pip install -r requirements.txt
-   ```
-
----
-
-## 🚀 Usage
-
-### 1. 🔮 Train the Model
-```bash
+```sh
 python analysis/train_model.py
-```
-
-This will:
-- Train a Random Forest model on `dataset.csv`
-- Save the trained model in `pickle/rf_model.p`
-- Save the summary vectorizer and scaler
-
----
-
-### 2. ✅ Evaluate Predictions on Test Data
-```bash
+python analysis/predict_model.py
 python analysis/evaluate_predictions.py
 ```
-- Compares the model's predictions (`predicted_output.csv`) against actual labels
-- Outputs accuracy, precision, recall, F1-score, and confusion matrix
 
----
+The current training script fits the vectoriser and scaler before the train/test split. The offline prediction script reads the full dataset. The resulting comparison describes that dataset and cannot establish accuracy on unseen events.
 
-### 3. 📊 Visualizations
-Run any of the following to generate visuals saved in `output/`:
-```bash
-python visualization/class_distribution.py
-python visualization/confusion_matrix.py
-python visualization/class_metrics_bar.py
-```
+For a held-out estimate, split first, fit preprocessing on training rows only and report metrics exclusively on unseen rows.
 
----
+## Calendar and chart tools
 
-### 4. 📡 Live Calendar Stress Prediction
-**Set up Google API credentials** in `googleAPI/credentials.json`.
+Run `python googleAPI/fetch_predict.py --mode demo` for sample events or use `--mode live` after OAuth setup. The [visualisation scripts](visualization/) generate class distributions, confusion matrices and per-class charts.
 
-Then run:
-```bash
-python googleAPI/fetch_predict.py --mode live
-```
-
-This will:
-- Connect to today's Google Calendar events
-- Predict stress levels using the trained model
-- Save results to `output/calendar_events_today.csv`
-- Save a header-only CSV when the calendar has no events
-- Use `--mode demo` for the bundled sample events, or omit `--mode` to use sample events if the API request fails
-
-
----
-
-### 5. 🖥️ Launch Dashboard (Streamlit)
-```bash
-streamlit run frontend/dashboard.py
-```
-
----
-
-### 6. 🧪 (Optional) Offline Prediction
-Use this to predict stress on static CSV data :
-```bash
-python analysis/predict_model.py
-```
-Input: data/dataset.csv
-Output: Results are saved to output/predicted_output.csv
-
-This mode is useful for testing the trained model offline using static CSV data.
----
-
-## 🧾 Requirements
-
-All dependencies are listed in `requirements.txt`. Major libraries include:
-- `scikit-learn`
-- `pandas`
-- `streamlit`
-- `google-api-python-client`
-- `google-auth`, `oauthlib`
-- `matplotlib`, `seaborn`
-
----
-
-## 📝 Notes
-- `fetch_predict.py` requires valid OAuth setup with Google Calendar.
-- `predict_model.py` is useful for evaluation without using live calendar data.
-- Stress scores are based on event duration, time of day, location, and summary content.
-
----
-
-Author:
--------
-Orjuwan Almotarafi
+[GitHub profile](https://github.com/orjwn) · [Portfolio](https://orjuwanalmotarafi.com/)
